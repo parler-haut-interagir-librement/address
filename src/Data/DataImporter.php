@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Phil\Address\Data;
 
-use FilesystemIterator;
 use JsonException;
 use Phil\Address\AddressField;
 use Phil\Address\Exception\InvalidData;
-use SplFileInfo;
+use Symfony\Component\Filesystem\Exception\IOException;
+use Symfony\Component\Filesystem\Filesystem;
 use Throwable;
 
 /**
@@ -32,36 +32,39 @@ final class DataImporter
 
     /**
      * Writes the files in a staging folder inside `$directory`, then puts its `formats/` and `subdivisions/` in place of
-     * those already there. Data refused halfway leave the folders already there as they were.
+     * those already there. Data refused halfway, or a file that cannot be written, leave the folders already there as
+     * they were.
      *
      * @param array<string, array<string, mixed>> $definitions  the formats by country code, each completed by the generic one
      * @param array<string, mixed>                $generic      the format of the other countries
      * @param iterable<string, string>            $subdivisions the JSON of each list, by its file name without extension
      *
      * @return int the files written
+     *
+     * @throws InvalidData when the data are not commerceguys/addressing's
+     * @throws IOException when a file or a folder cannot be written
      */
     public function import(array $definitions, array $generic, iterable $subdivisions, string $directory): int
     {
         $staging = \sprintf('%s/.import-%d', $directory, random_int(\PHP_INT_MIN, \PHP_INT_MAX));
 
-        foreach (self::FOLDERS as $folder) {
-            mkdir($staging.'/'.$folder, recursive: true);
-        }
+        $filesystem = new Filesystem();
+        $filesystem->mkdir(array_map(static fn (string $folder): string => $staging.'/'.$folder, self::FOLDERS));
 
         try {
             $count = $this->writeAll($definitions, $generic, $subdivisions, $staging);
         } catch (Throwable $throwable) {
-            $this->remove($staging);
+            $filesystem->remove($staging);
 
             throw $throwable;
         }
 
         foreach (self::FOLDERS as $folder) {
-            $this->remove($directory.'/'.$folder);
-            rename($staging.'/'.$folder, $directory.'/'.$folder);
+            $filesystem->remove($directory.'/'.$folder);
+            $filesystem->rename($staging.'/'.$folder, $directory.'/'.$folder);
         }
 
-        rmdir($staging);
+        $filesystem->remove($staging);
 
         return $count;
     }
@@ -87,25 +90,6 @@ final class DataImporter
         }
 
         return $count;
-    }
-
-    /**
-     * Removes a folder the importer writes, which holds files only, or one of its own folders of such folders.
-     */
-    private function remove(string $folder): void
-    {
-        if (!is_dir($folder)) {
-            return;
-        }
-
-        /** @var iterable<SplFileInfo> $entries */
-        $entries = new FilesystemIterator($folder);
-
-        foreach ($entries as $entry) {
-            $entry->isDir() ? $this->remove($entry->getPathname()) : unlink($entry->getPathname());
-        }
-
-        rmdir($folder);
     }
 
     /**
@@ -203,7 +187,7 @@ final class DataImporter
 
     private function write(string $file, mixed $data): void
     {
-        file_put_contents($file, "<?php\n\ndeclare(strict_types=1);\n\n// Generated from commerceguys/addressing's data (MIT License) by Phil\\Address\\Data\\DataImporter.\nreturn ".$this->export($data).";\n");
+        new Filesystem()->dumpFile($file, "<?php\n\ndeclare(strict_types=1);\n\n// Generated from commerceguys/addressing's data (MIT License) by Phil\\Address\\Data\\DataImporter.\nreturn ".$this->export($data).";\n");
     }
 
     private function export(mixed $value): string

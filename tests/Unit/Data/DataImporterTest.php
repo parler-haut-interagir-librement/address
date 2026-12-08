@@ -10,6 +10,7 @@ use Phil\Address\Exception\InvalidData;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Exception\IOException;
 
 #[CoversClass(DataImporter::class)]
 #[CoversClass(InvalidData::class)]
@@ -148,6 +149,26 @@ final class DataImporterTest extends TestCase
         self::assertSame(['formats', 'subdivisions'], $this->names(''));
     }
 
+    public function testAFolderThatIsALinkIsReplacedWithoutWhatItPointsTo(): void
+    {
+        $elsewhere = $this->directory.'-elsewhere';
+        mkdir($elsewhere);
+        file_put_contents($elsewhere.'/XX.php', 'kept');
+        rmdir($this->directory.'/formats');
+        symlink($elsewhere, $this->directory.'/formats');
+
+        try {
+            self::assertSame(1, new DataImporter()->import([], self::GENERIC, [], $this->directory));
+
+            self::assertFalse(is_link($this->directory.'/formats'));
+            self::assertSame(['ZZ.php'], $this->names('formats'));
+            self::assertSame('kept', file_get_contents($elsewhere.'/XX.php'));
+        } finally {
+            @unlink($elsewhere.'/XX.php');
+            @rmdir($elsewhere);
+        }
+    }
+
     public function testDataRefusedHalfwayLeaveTheFoldersAsTheyWere(): void
     {
         file_put_contents($this->directory.'/formats/CA.php', 'kept');
@@ -156,6 +177,33 @@ final class DataImporterTest extends TestCase
             new DataImporter()->import(['CA' => ['format' => '%locality']], self::GENERIC, ['CA' => '{'], $this->directory);
             self::fail('The import should have been refused.');
         } catch (InvalidData) {
+        }
+
+        self::assertSame('kept', file_get_contents($this->directory.'/formats/CA.php'));
+        self::assertSame(['CA.php'], $this->names('formats'));
+        self::assertSame(['formats', 'subdivisions'], $this->names(''));
+    }
+
+    public function testAFileThatCannotBeWrittenLeavesTheFoldersAsTheyWere(): void
+    {
+        file_put_contents($this->directory.'/formats/CA.php', 'kept');
+
+        // The staging folder of the subdivisions is made read-only before the first of them is written.
+        $subdivisions = (function (): iterable {
+            $folders = glob($this->directory.'/.import-*/subdivisions');
+
+            foreach (false === $folders ? [] : $folders as $folder) {
+                chmod($folder, 0o500);
+            }
+
+            yield 'CA' => '{"subdivisions": {}}';
+        })();
+
+        try {
+            new DataImporter()->import([], self::GENERIC, $subdivisions, $this->directory);
+            self::fail('The import should have failed.');
+        } catch (IOException $ioException) {
+            self::assertStringContainsString('/subdivisions/CA.php', $ioException->getMessage());
         }
 
         self::assertSame('kept', file_get_contents($this->directory.'/formats/CA.php'));

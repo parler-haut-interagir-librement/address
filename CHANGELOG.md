@@ -1,8 +1,23 @@
 # Changelog
 
+[Français](CHANGELOG.fr.md)
+
 All notable changes to `phil/address` will be documented in this file.
 
 Updates should follow the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
+
+## 0.1.1-alpha - 2026-12-08
+
+### Changed
+
+- `Data\DataImporter` creates, replaces and removes its folders through `symfony/filesystem`, now required, and writes
+  its files through it: a file that cannot be written is Symfony's `IOException`, the folders already there left as
+  they were, where it went unnoticed before.
+
+### Security
+
+- `Data\DataImporter` replacing a `formats/` or `subdivisions/` folder that is a symbolic link deleted the files of the
+  folder it points to: it removes the link alone.
 
 ## 0.1.0-alpha - 2026-11-11
 
